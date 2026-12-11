@@ -615,6 +615,17 @@ def _short(name: str) -> str:
     return name if len(name) <= SUMMARY_NAME_CHARS else name[: SUMMARY_NAME_CHARS - 1] + "…"
 
 
+def _duplicate_key(row: dict[str, Any]) -> tuple[str, str]:
+    """같은 정책인지 가리는 키(이름, 운영기관). 공백은 무시한다.
+
+    온통청년에는 같은 정책이 정책번호만 다르게 여러 번 등록된 경우가 있다
+    (2026-12-11 서울 강서구: 청년전용 저리대출상품 운영, 신생아 특례 구입·전세대출 등).
+    그대로 두면 반환 칸을 중복이 차지해 다른 정책이 밀려난다.
+    """
+    provider = _text(row, "operInstCdNm") or _text(row, "sprvsnInstCdNm")
+    return "".join(_text(row, "plcyNm").split()), "".join(provider.split())
+
+
 def _keyword_score(row: dict[str, Any], terms: list[str]) -> int:
     # 중분류명(mclsfNm)은 넣지 않는다. "전월세 및 주거급여 지원"이라 "월세"로 찾으면 그 분류 전체가 걸린다.
     haystack = " ".join(
@@ -676,7 +687,11 @@ def search_policy(
         rows = _fetch_region_policies(user_region.query_codes)
         _remember(rows)
         total = len(rows)
-        candidates = [row for row in rows if row["plcyNo"] not in excluded]
+        # 제외한 정책과 같은 정책(중복 등록)도 함께 뺀다.
+        excluded_keys = {_duplicate_key(row) for row in rows if row["plcyNo"] in excluded}
+        candidates = [
+            row for row in rows if row["plcyNo"] not in excluded and _duplicate_key(row) not in excluded_keys
+        ]
         if not include_closed:
             candidates = [row for row in candidates if _apply_period(row, today)[0] != "closed"]
         scored = [(row, _keyword_score(row, terms)) for row in candidates]
@@ -699,6 +714,15 @@ def search_policy(
             period_rank[_apply_period(item[0], today)[0]],
             len(_zip_codes(item[0])) >= NATIONWIDE_MIN_CODES,
         ))
+        # 중복 등록은 정렬상 앞선 것(최근 수정) 하나만 남긴다.
+        seen_keys: set[tuple[str, str]] = set()
+        unique: list[tuple[dict[str, str], int]] = []
+        for row, score in scored:
+            key = _duplicate_key(row)
+            if key not in seen_keys:
+                seen_keys.add(key)
+                unique.append((row, score))
+        scored = unique
         policies = [_policy_brief(row, today) for row, _ in scored[:max_results]]
         names = ", ".join(_short(p["name"]) for p in policies[:3])
         summary = (
