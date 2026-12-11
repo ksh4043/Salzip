@@ -11,13 +11,12 @@
 from __future__ import annotations
 
 import html
-import os
 from typing import Any
 
 import streamlit as st
 from dotenv import load_dotenv
 
-from agent import core
+from agent import core, llm
 from agent.core import UserInput
 from tools.policy import AGE_BANDS, INCOME_BANDS
 from tools.price import JEONSE_RATIO_CAUTION_PCT, JEONSE_RATIO_THRESHOLD_PCT, LAWD_CODES
@@ -192,8 +191,13 @@ def main() -> None:
         detail_slot = st.container()
 
     if clicked:
-        if not os.getenv("OPENAI_API_KEY"):
-            log_slot.error("OPENAI_API_KEY가 설정되지 않았습니다. .env를 확인하세요.")
+        try:
+            key_missing = not llm.api_key()
+        except ValueError as exc:  # LLM_PROVIDER 값이 잘못됨
+            log_slot.error(str(exc))
+            return
+        if key_missing:
+            log_slot.error(f"{llm.api_key_env()}가 설정되지 않았습니다. .env를 확인하세요.")
             return
         for key in [k for k in st.session_state if str(k).startswith("check_")]:
             del st.session_state[key]  # 이전 점검의 체크 상태를 지운다
