@@ -8,7 +8,7 @@
   국토부·RAG는 가짜 결과로, 온통청년 API는 가짜 HTTP 응답으로 바꾼다.
 
 pytest -m external
-- 같은 시나리오를 실제 OpenAI 모델로 돌려 경로의 핵심만 확인한다(OPENAI_API_KEY 필요).
+- 같은 시나리오를 실제 LLM(LLM_PROVIDER, 기본 gemini)으로 돌려 경로의 핵심만 확인한다(제공자 API 키 필요).
 
 인물, 매물, 정책은 모두 가상이다.
 """
@@ -16,7 +16,6 @@ pytest -m external
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -25,6 +24,7 @@ from typing import Any
 import pytest
 
 import tools.policy as policy
+from agent import llm
 from agent.core import UserInput, run_agent
 from agent.registry import TOOLS
 from tests.test_policy import FakeApi, make_policy
@@ -312,25 +312,17 @@ def test_policy_failure_still_produces_report(monkeypatch):
 # --------------------------------------------------------------------------- #
 # 실제 LLM (pytest -m external)
 # --------------------------------------------------------------------------- #
-def _openai_key() -> str | None:
-    if os.getenv("OPENAI_API_KEY"):
-        return os.getenv("OPENAI_API_KEY")
-    try:
-        from dotenv import dotenv_values
-    except ImportError:
-        return None
-    return dotenv_values(Path(__file__).resolve().parents[1] / ".env").get("OPENAI_API_KEY") or None
-
-
-OPENAI_KEY = _openai_key()
-
-
 def _real_client() -> Any:
-    if not OPENAI_KEY:
-        pytest.skip("OPENAI_API_KEY가 없어 실제 LLM 시나리오를 건너뜀")
-    from openai import OpenAI
-
-    return OpenAI(api_key=OPENAI_KEY)
+    """LLM_PROVIDER(기본 gemini) 설정으로 실제 클라이언트를 만든다. 키는 환경 변수나 .env에서 읽는다."""
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        pass
+    else:
+        load_dotenv(Path(__file__).resolve().parents[1] / ".env")  # 이미 있는 환경 변수는 덮어쓰지 않는다
+    if not llm.api_key():
+        pytest.skip(f"{llm.api_key_env()}가 없어 실제 LLM 시나리오를 건너뜀")
+    return llm.make_client()
 
 
 @pytest.mark.external

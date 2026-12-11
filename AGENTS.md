@@ -94,6 +94,7 @@ agent/
   core.py              # 에이전트 루프 (A)
   prompts.py           # 시스템 프롬프트 (A)
   registry.py          # 도구 등록, 도구 스키마 모음 (A)
+  llm.py               # LLM·임베딩 제공자 설정 (gemini | openai) (A)
 tools/
   price.py             # search_price, calc_jeonse_ratio (B)
   law.py               # search_law (C)

@@ -1,18 +1,20 @@
 
-"""OpenAI 임베딩으로 RAG 문서를 ChromaDB에 저장한다."""
+"""LLM_PROVIDER(gemini | openai)의 임베딩으로 RAG 문서를 ChromaDB에 저장한다."""
 
 from __future__ import annotations
 
 import hashlib
 import logging
-import os
+import time
 from pathlib import Path
 
 from dotenv import load_dotenv
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_openai import OpenAIEmbeddings
+from openai import RateLimitError
 
+from agent import llm
 from rag.chunking import build_chunks
 
 logger = logging.getLogger(__name__)
@@ -21,26 +23,42 @@ logger = logging.getLogger(__name__)
 BASE_DIR = Path(__file__).resolve().parent.parent
 CHROMA_DIR = BASE_DIR / "data" / "chroma"
 
-COLLECTION_NAME = "salzip_law_v1"
-EMBEDDING_MODEL = "text-embedding-3-small"
+# 임베딩 모델마다 벡터 공간과 차원이 달라 섞어 쓸 수 없으므로 모델 이름을 컬렉션 이름에 붙인다.
+COLLECTION_PREFIX = "salzip_law_v1"
 BATCH_SIZE = 50
+# Gemini 무료 등급은 임베딩 요청 수를 분 단위로 제한한다(청크 1개 = 1건, 2026-12-11 확인: 분당 100건).
+# 한도에 걸리면 1분 기다렸다가 같은 묶음을 다시 보낸다.
+RATE_LIMIT_WAIT_SEC = 60
+RATE_LIMIT_MAX_RETRIES = 5
+
+
+def collection_name(model: str) -> str:
+    """임베딩 모델별 Chroma 컬렉션 이름 (영문·숫자·.-_만 허용)."""
+    safe = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in model)
+    return f"{COLLECTION_PREFIX}_{safe}"
 
 
 def get_vector_store() -> Chroma:
-    """OpenAI 임베딩을 사용하는 로컬 ChromaDB에 연결한다."""
+    """지금 제공자의 임베딩을 사용하는 로컬 ChromaDB에 연결한다."""
     load_dotenv(BASE_DIR / ".env")
 
-    if not os.getenv("OPENAI_API_KEY"):
+    key = llm.api_key()
+    if not key:
         raise ValueError(
-            "OPENAI_API_KEY가 설정되지 않았습니다. .env를 확인하세요."
+            f"{llm.api_key_env()}가 설정되지 않았습니다. .env를 확인하세요."
         )
 
+    model = llm.embedding_model()
     embeddings = OpenAIEmbeddings(
-        model=EMBEDDING_MODEL,
+        model=model,
+        api_key=key,
+        base_url=llm.provider().base_url,
+        # 기본값(True)은 텍스트를 토큰 ID로 바꿔 보내는데, Gemini 호환 주소는 문자열만 받는다.
+        check_embedding_ctx_length=False,
     )
 
     return Chroma(
-        collection_name=COLLECTION_NAME,
+        collection_name=collection_name(model),
         embedding_function=embeddings,
         persist_directory=str(CHROMA_DIR),
     )
@@ -105,10 +123,23 @@ def build_vector_store() -> None:
     for start in range(0, len(new_items), BATCH_SIZE):
         batch = new_items[start:start + BATCH_SIZE]
 
-        store.add_documents(
-            documents=[doc for _, doc in batch],
-            ids=[doc_id for doc_id, _ in batch],
-        )
+        for attempt in range(RATE_LIMIT_MAX_RETRIES + 1):
+            try:
+                store.add_documents(
+                    documents=[doc for _, doc in batch],
+                    ids=[doc_id for doc_id, _ in batch],
+                )
+                break
+            except RateLimitError:
+                if attempt == RATE_LIMIT_MAX_RETRIES:
+                    raise
+                logger.info(
+                    "요청 한도 초과: %d초 기다린 뒤 다시 시도 (%d/%d)",
+                    RATE_LIMIT_WAIT_SEC,
+                    attempt + 1,
+                    RATE_LIMIT_MAX_RETRIES,
+                )
+                time.sleep(RATE_LIMIT_WAIT_SEC)
 
         logger.info(
             "임베딩 및 저장 완료: %d/%d",

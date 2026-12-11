@@ -391,15 +391,31 @@ def test_search_policy_paginates(monkeypatch):
 
 def test_search_policy_filters_closed_and_excluded(monkeypatch):
     use_api(monkeypatch, [
-        make_policy("OPEN"),
-        make_policy("CLOSED", aplyPrdSeCd=policy.APPLY_CLOSED),
-        make_policy("EXPIRED", aplyPrdSeCd=policy.APPLY_PERIOD, aplyYmd="20260101 ~ 20260131"),
-        make_policy("SEEN"),
+        make_policy("OPEN", name="가상 신청중 정책"),
+        make_policy("CLOSED", name="가상 마감 정책", aplyPrdSeCd=policy.APPLY_CLOSED),
+        make_policy("EXPIRED", name="가상 기간지난 정책", aplyPrdSeCd=policy.APPLY_PERIOD, aplyYmd="20260101 ~ 20260131"),
+        make_policy("SEEN", name="가상 판정한 정책"),
     ])
     ids = [p["policy_id"] for p in policy.search_policy(REGION, exclude_ids=["SEEN"])["data"]["policies"]]
     assert ids == ["OPEN"]
     with_closed = policy.search_policy(REGION, include_closed=True)["data"]["policies"]
     assert {p["policy_id"] for p in with_closed} == {"OPEN", "CLOSED", "EXPIRED", "SEEN"}
+
+
+def test_search_policy_drops_duplicate_registrations(monkeypatch):
+    # 같은 정책이 정책번호만 다르게 두 번 등록된 경우(이름·운영기관 같음, 띄어쓰기 차이 무시)
+    use_api(monkeypatch, [
+        make_policy("DUP_OLD", name="가상 청년 전세 대출", lastMdfcnDt="2026-01-01 00:00:00"),
+        make_policy("DUP_NEW", name="가상 청년  전세대출", lastMdfcnDt="2026-06-01 00:00:00"),
+        make_policy("OTHER_INST", name="가상 청년 전세 대출", operInstCdNm="다른기관"),
+        make_policy("SOLO", name="가상 보증료 지원"),
+    ])
+    ids = [p["policy_id"] for p in policy.search_policy(REGION)["data"]["policies"]]
+    assert "DUP_NEW" in ids and "DUP_OLD" not in ids  # 최근 수정본 하나만 남긴다
+    assert "OTHER_INST" in ids and "SOLO" in ids  # 기관이 다르면 다른 정책이다
+    # 하나를 제외하면 중복 등록본도 다시 나오지 않는다
+    again = [p["policy_id"] for p in policy.search_policy(REGION, exclude_ids=["DUP_NEW"])["data"]["policies"]]
+    assert "DUP_OLD" not in again and "DUP_NEW" not in again
 
 
 def test_search_policy_keyword_and_order(monkeypatch):
@@ -431,7 +447,7 @@ def test_search_policy_empty_region(monkeypatch):
 
 
 def test_search_policy_max_results(monkeypatch):
-    use_api(monkeypatch, [make_policy(f"P{i}") for i in range(20)])
+    use_api(monkeypatch, [make_policy(f"P{i}", name=f"가상 정책 {i}") for i in range(20)])
     assert len(policy.search_policy(REGION, max_results=3)["data"]["policies"]) == 3
     for bad in (0, policy.MAX_RESULTS + 1, True, "3"):
         assert policy.search_policy(REGION, max_results=bad)["ok"] is False

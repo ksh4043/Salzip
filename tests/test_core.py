@@ -211,3 +211,22 @@ def test_llm_cannot_override_injected_input(injected: str) -> None:
     ])
     result = run_agent(USER, client=client, tools=FAKE_TOOLS)
     assert result.report["jeonse_ratio"] == 87.5
+
+
+def test_tool_call_extra_content_is_sent_back() -> None:
+    # Gemini 3는 도구 호출의 thought_signature를 다음 요청에서 돌려받아야 한다.
+    signed = call("search_price", region=USER.region, housing_type="연립다세대")
+    signed.extra_content = {"google": {"thought_signature": "가상-서명"}}
+    client = FakeClient([
+        reply(signed),
+        reply(call("calc_jeonse_ratio", market_price_won=MARKET_PRICE_WON)),
+        reply(call("submit_report", **REPORT_ARGS)),
+    ])
+    run_agent(USER, client=client, tools=FAKE_TOOLS)
+
+    history = client.requests[1]["messages"]
+    sent = [m for m in history if m["role"] == "assistant"][0]["tool_calls"][0]
+    assert sent["extra_content"] == {"google": {"thought_signature": "가상-서명"}}
+    # 서명이 없는 호출에는 키를 만들지 않는다 (OpenAI는 모르는 키를 거부할 수 있다)
+    later = [m for m in client.requests[2]["messages"] if m["role"] == "assistant"][1]["tool_calls"][0]
+    assert "extra_content" not in later
