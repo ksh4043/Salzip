@@ -15,6 +15,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from agent import llm
 from agent.prompts import SYSTEM_PROMPT, build_user_message
 from agent.registry import (
     CTX_DEPOSIT,
@@ -27,7 +28,6 @@ from agent.registry import (
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MODEL = "gpt-4o"  # 팀 기본값 (.env.example의 LLM_MODEL)
 DEFAULT_MAX_STEPS = 10  # LLM 호출 횟수 상한 (.env.example의 AGENT_MAX_STEPS)
 LOG_TEXT_MAX_CHARS = 200  # 진행 로그 한 줄 길이. 도구 summary 상한(AGENTS.md 3장)과 같게 둔다.
 WARN_RISK_LEVELS = ("위험", "주의")  # 진행 로그에서 경고로 표시할 위험 등급
@@ -129,21 +129,26 @@ def _assistant_message(message: Any) -> dict[str, Any]:
     """SDK 응답 메시지를 대화 기록용 dict로 바꾼다."""
     entry: dict[str, Any] = {"role": "assistant", "content": message.content}
     if message.tool_calls:
-        entry["tool_calls"] = [
-            {
-                "id": call.id,
-                "type": "function",
-                "function": {"name": call.function.name, "arguments": call.function.arguments},
-            }
-            for call in message.tool_calls
-        ]
+        entry["tool_calls"] = [_tool_call_entry(call) for call in message.tool_calls]
     return entry
 
 
-def _default_client() -> Any:
-    from openai import OpenAI  # 테스트에서는 가짜 클라이언트를 넘기므로 여기서 불러온다.
+def _tool_call_entry(call: Any) -> dict[str, Any]:
+    """도구 호출 하나를 대화 기록용 dict로 바꾼다.
 
-    return OpenAI()
+    Gemini 3 계열은 도구 호출에 extra_content(google.thought_signature)를 붙여 보내고,
+    다음 요청에 그대로 돌려받지 못하면 400 오류를 낸다. 그래서 있으면 그대로 넣는다.
+    https://ai.google.dev/gemini-api/docs/thought-signatures
+    """
+    item: dict[str, Any] = {
+        "id": call.id,
+        "type": "function",
+        "function": {"name": call.function.name, "arguments": call.function.arguments},
+    }
+    extra = getattr(call, "extra_content", None)
+    if extra:
+        item["extra_content"] = extra
+    return item
 
 
 def run_agent(
@@ -159,17 +164,17 @@ def run_agent(
     Args:
         user_input: 화면에서 받은 조건.
         on_step: 진행 로그 한 줄이 생길 때마다 부르는 함수 (화면 실시간 표시용).
-        client: OpenAI 클라이언트. 없으면 환경 변수 OPENAI_API_KEY로 만든다.
+        client: openai 호환 클라이언트. 없으면 LLM_PROVIDER 설정으로 만든다 (agent/llm.py).
         tools: 쓸 도구 모음. 없으면 registry.TOOLS.
         max_steps: LLM 호출 횟수 상한. 없으면 AGENT_MAX_STEPS 또는 10.
-        model: 모델 ID. 없으면 LLM_MODEL 또는 gpt-4o.
+        model: 모델 ID. 없으면 LLM_MODEL 또는 제공자 기본 모델.
 
     Returns:
         AgentResult. ok가 True면 report에 AGENTS.md 3장 보고서가 들어 있다.
     """
     tools = tools or TOOLS
-    client = client or _default_client()
-    model = model or os.getenv("LLM_MODEL") or DEFAULT_MODEL
+    client = client or llm.make_client()
+    model = model or llm.chat_model()
     if max_steps is None:
         max_steps = int(os.getenv("AGENT_MAX_STEPS") or DEFAULT_MAX_STEPS)
     max_steps = max(1, max_steps)

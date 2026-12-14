@@ -13,7 +13,7 @@
 
 - Python 3.11 이상
 - API 키
-  - OpenAI API 키
+  - Gemini API 키 (Google AI Studio에서 무료 발급) 또는 OpenAI API 키
   - 공공데이터포털 국토교통부 실거래가 API 인증키
   - 온통청년 청년정책 Open API 인증키
 
@@ -42,15 +42,21 @@ cp .env.example .env
 
 | 변수 | 설명 |
 |---|---|
-| `OPENAI_API_KEY` | 에이전트가 쓰는 OpenAI API 키 |
-| `LLM_MODEL` | 사용할 GPT 모델 ID |
+| `LLM_PROVIDER` | `gemini`(기본) 또는 `openai` |
+| `GEMINI_API_KEY` | Gemini API 키 |
+| `OPENAI_API_KEY` | OpenAI API 키 (`LLM_PROVIDER=openai`일 때) |
+| `LLM_MODEL` | 모델을 바꿀 때만. 비우면 제공자 기본값 |
+| `EMBEDDING_MODEL` | 임베딩 모델을 바꿀 때만. 바꾸면 색인을 다시 만든다 |
 | `MOLIT_API_KEY` | 국토교통부 실거래가 API 인증키 |
 | `YOUTHCENTER_API_KEY` | 온통청년 청년정책 API 인증키 |
 | `AGENT_MAX_STEPS` | 에이전트 루프 최대 반복 횟수 |
 
 ## 실행
 
+처음 한 번은 법·가이드 문서 색인(`data/chroma/`)을 만든다. 무료 등급 한도에 걸리면 1분씩 기다렸다가 이어서 만든다.
+
 ```bash
+python -m rag.vector_store
 streamlit run app.py
 ```
 

@@ -79,7 +79,8 @@ def fake_agent(monkeypatch: pytest.MonkeyPatch) -> list[UserInput]:
                            tool_trace=[s["tools"][0] for s in FAKE_STEPS])
 
     monkeypatch.setattr(core, "run_agent", fake_run_agent)
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-real")
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-not-real")
     return calls
 
 
@@ -105,8 +106,8 @@ def test_app_renders_report(fake_agent: list[UserInput]) -> None:
 
 def test_app_stops_without_api_key(fake_agent: list[UserInput], monkeypatch: pytest.MonkeyPatch) -> None:
     # 빈 값으로 두면 load_dotenv가 .env의 실제 키로 덮어쓰지 않는다 (override=False).
-    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
     at = AppTest.from_file(APP_PATH, default_timeout=TIMEOUT_SEC).run()
     at.button[0].click().run()
     assert not fake_agent
-    assert any("OPENAI_API_KEY" in e.value for e in at.error)
+    assert any("GEMINI_API_KEY" in e.value for e in at.error)

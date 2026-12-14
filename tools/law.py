@@ -392,5 +392,5 @@ def search_law(query: str, max_results: int = DEFAULT_RESULTS) -> dict[str, Any]
         logger.warning("RAG 검색 오류 유형: %s", type(exc).__name__)
         return {
             "ok": False,
-            "error": "법률 근거 검색에 실패했습니다. Ubuntu 가상환경, OpenAI API 설정과 data/chroma DB를 확인한 뒤 다시 시도해 주세요.",
+            "error": "법률 근거 검색에 실패했습니다. LLM API 키 설정과 data/chroma DB(python -m rag.vector_store로 생성)를 확인한 뒤 다시 시도해 주세요.",
         }
